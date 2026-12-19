@@ -1,10 +1,10 @@
 // 体調の記録：食事・頭痛・便・睡眠を見る／記録する。データはスプシ「体調の記録」（GAS経由）。
 // 鍵（GASのURLと合言葉）は端末の中だけに置く。初回は渡されたリンク（#key=…）を開くと保存される。
 'use strict';
-const APP_VER = '1.0.0';
+const APP_VER = '1.1.0';
 const LS_KEY = 'taichou-app';
 const HEAD = ['なし', '軽い', '中くらい', '強い'];
-const BEN = ['普通', 'ゆるい', '硬い', '出ない'];
+const BEN = ['普通', 'ゆるい', '硬い', '水っぽい'];
 const MEALS = [['朝', '朝'], ['昼', '昼'], ['夜', '夜'], ['間食', '間食・飲み物']];
 const WD = ['日', '月', '火', '水', '木', '金', '土'];
 
@@ -65,6 +65,9 @@ function sleepBefore(date) {
   return r['睡眠時間'] ? { start: r['その夜 寝た'], end: r['起きた'], total: r['睡眠時間'], deep: r['深い(分)'], rem: r['レム(分)'] } : null;
 }
 function headBad(v) { return v && v !== 'なし'; }
+// 便・頭痛は押すたびに1件（「便・頭痛」タブ）。「毎日」の便・頭痛の欄はそこから式で数える
+function eventsOf(date) { return (S.data?.events || []).filter(e => e.date === date); }
+function newId() { return (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2)).slice(0, 12); }
 
 // ===== 画面 =====
 function render() {
@@ -98,20 +101,25 @@ function todayPage() {
   if (!S.data) return '<h1 class="title">今日</h1><p class="muted">読み込み中…</p>';
   const t = today(), y = addDays(t, -1);
   const sl = sleepBefore(t);
-  const head = row(t)['頭痛'], ben = row(y)['翌朝の便'];
+  const head = row(t)['頭痛'], ben = row(t)['便'];
+  const evs = eventsOf(t);
+  const lastOf = k => { const l = evs.filter(e => e.kind === k); return l.length ? l[l.length - 1].value : null; };
+  const evList = evs.length ? `<div class="small muted" style="margin-top:8px">今日の記録（押し間違いは「取消」）</div>
+  <div class="list">${evs.slice().reverse().map(e => `<div class="row"><div class="main"><div class="name">${esc(e.time || '時刻なし')} ${esc(e.kind)} ${esc(e.value)}</div></div><button class="chip" data-undo="${esc(e.id)}">取消</button></div>`).join('')}</div>` : '';
   const waiting = S.data.waiting ? `<div class="callout info"><div class="mark"></div><div>振り分け待ち ${S.data.waiting}件（家のPCの Claude が15分おきに料理と材料に分けます）</div></div>` : '';
   return `<h1 class="title">今日</h1><p class="subtitle">${dayLabel(t)}</p>
   <div class="cards">
     <div class="card wide"><div class="k">昨夜の睡眠</div>
       ${sl ? `<div class="v num">${esc(sl.total)}</div><div class="s">${esc(sl.start)}〜${esc(sl.end)}・深い${esc(sl.deep)}分・レム${esc(sl.rem)}分</div>` : '<div class="v muted">—</div><div class="s">まだ届いていません</div>'}</div>
     <div class="card"><div class="k">頭痛</div><div class="v">${esc(head || '—')}</div></div>
-    <div class="card"><div class="k">今朝の便</div><div class="v">${esc(ben || '—')}</div></div>
+    <div class="card"><div class="k">今日の便</div><div class="v">${esc(ben || '—')}</div></div>
   </div>
   <h2>記録する</h2>
-  <div class="small muted">頭痛</div>
-  <div class="chips">${HEAD.map(v => `<button class="chip ${v === head ? 'on' : ''}" data-sym="頭痛" data-val="${v}">${v}</button>`).join('')}</div>
-  <div class="small muted" style="margin-top:8px">今朝の便</div>
-  <div class="chips">${BEN.map(v => `<button class="chip ${v === ben ? 'on' : ''}" data-sym="便" data-val="${v}">${v}</button>`).join('')}</div>
+  <div class="small muted">頭痛（朝に1回。途中で痛くなったらその時に）</div>
+  <div class="chips">${HEAD.map(v => `<button class="chip ${v === lastOf('頭痛') ? 'on' : ''}" data-sym="頭痛" data-val="${v}">${v}</button>`).join('')}</div>
+  <div class="small muted" style="margin-top:8px">便（出たたびに1回押す）</div>
+  <div class="chips">${BEN.map(v => `<button class="chip ${v === lastOf('便') ? 'on' : ''}" data-sym="便" data-val="${v}">${v}</button>`).join('')}</div>
+  ${evList}
   <div class="small muted" style="margin-top:12px">食べた物（雑でOK）</div>
   <textarea id="food" class="food" placeholder="例：昼ラーメンと餃子、午後コーヒー"></textarea>
   <div class="btns"><button id="send-food" class="btn primary">送る</button></div>
@@ -143,7 +151,7 @@ function history_() {
     const d = r['日付'], sl = sleepBefore(d), open = S.open[d];
     const meals = MEALS.map(([m, c]) => r[c] ? `${m}：${esc(r[c])}` : '').filter(Boolean).join(' ／ ');
     return `<div class="row" data-day="${d}"><div class="main">
-      <div class="name">${dayLabel(d)}${headBad(r['頭痛']) ? `<span class="tag red">頭痛 ${esc(r['頭痛'])}</span>` : ''}${r['翌朝の便'] ? `<span class="tag">翌朝の便 ${esc(r['翌朝の便'])}</span>` : ''}</div>
+      <div class="name">${dayLabel(d)}${headBad(r['頭痛']) ? `<span class="tag red">頭痛 ${esc(r['頭痛'])}</span>` : ''}${r['便'] ? `<span class="tag">便 ${esc(r['便'])}</span>` : ''}</div>
       <div class="desc">${sl ? `睡眠 ${esc(sl.total)}（深い${esc(sl.deep)}分）` : '睡眠 —'}${meals ? '・' + meals : ''}</div>
       ${open ? `<div style="margin-top:6px">${mealsBlock(d)}${r['メモ'] ? `<p class="small muted">メモ：${esc(r['メモ'])}</p>` : ''}</div>` : ''}
     </div><div class="chev">${open ? '−' : '＋'}</div></div>`;
@@ -181,11 +189,19 @@ setTimeout(() => { if (!installPromptSeen && $('#install-status')) $('#install-s
 document.addEventListener('click', async e => {
   const chip = e.target.closest('[data-sym]');
   if (chip) {
-    const kind = chip.dataset.sym, value = chip.dataset.val, date = kind === '便' ? addDays(today(), -1) : today();
-    const r = row(date);
-    r[kind === '便' ? '翌朝の便' : '頭痛'] = value; render();
-    try { const res = await post({ action: 'symptom', kind, value, date }); if (!res.ok) throw 0; toast(`${kind}：${value} を記録しました`); load(true); }
-    catch (err) { toast('送れませんでした'); }
+    const kind = chip.dataset.sym, value = chip.dataset.val, now = new Date(), id = newId();
+    const ev = { id, kind, value, date: today(), time: `${now.getHours()}:${pad(now.getMinutes())}` };
+    if (S.data) { S.data.events = [...(S.data.events || []), ev]; render(); }
+    try { const res = await post({ action: 'event', id, kind, value, at: now.toISOString() }); if (!res.ok) throw 0; toast(`${kind}：${value}（${ev.time}）を記録しました`); load(true); }
+    catch (err) { toast('送れませんでした'); load(true); }
+    return;
+  }
+  const undo = e.target.closest('[data-undo]');
+  if (undo) {
+    const id = undo.dataset.undo;
+    if (S.data) { S.data.events = (S.data.events || []).filter(x => x.id !== id); render(); }
+    try { const res = await post({ action: 'undo', id }); if (!res.ok) throw 0; toast('取り消しました'); load(true); }
+    catch (err) { toast('取り消せませんでした'); load(true); }
     return;
   }
   if (e.target.id === 'send-food') {

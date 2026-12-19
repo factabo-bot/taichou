@@ -1,5 +1,5 @@
 // 画面の部品だけ端末に控える（記録のデータは毎回GASから取る）
-const CACHE = 'taichou-v3';
+const CACHE = 'taichou-v4';
 const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'manifest.webmanifest', 'icon-192-p2.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
